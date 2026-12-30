@@ -10,3 +10,4 @@ dist
 *.exe
 *.syso
 .DS_store
+wiredoor.svg
