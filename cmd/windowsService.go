@@ -86,6 +86,21 @@ func manageIncomingData(data []byte, wiredoorPipeHandle windows.Handle) {
 					} else {
 						sendResponse("ok", wiredoorPipeHandle)
 					}
+				case "trust":
+					server, _ := jsonObject["url"].(string)
+					expected, ok := jsonObject["fingerprint"].(string)
+					if server == "" || !ok {
+						sendResponse("Missing server or fingerprint", wiredoorPipeHandle)
+						return
+					}
+					err := wiredoor.CheckServerTrust(server, func(_ string, pin string, _ bool) bool {
+						return pin == expected
+					})
+					if err != nil {
+						sendResponse(err.Error(), wiredoorPipeHandle)
+						return
+					}
+					sendResponse("ok", wiredoorPipeHandle)
 				case "config":
 					url, ok := jsonObject["url"].(string)
 					if !ok {

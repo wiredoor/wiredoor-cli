@@ -240,7 +240,9 @@ func ConfigureNode(server string, token string, node NodeParams) (Node, error) {
 		}
 
 		if node.Token != "" {
-			SaveServerConfig(server, node.Token)
+			if err := SaveServerConfig(server, node.Token); err != nil {
+				return Node{}, fmt.Errorf("node created but configuration could not be saved: %w", err)
+			}
 			return node, nil
 		}
 	}
@@ -661,7 +663,7 @@ func CheckServerTrust(server string, confirm func(string, string, bool) bool) er
 			return nil
 		}
 		cfg.Section("server").DeleteKey("tls_pin")
-		return cfg.SaveTo(configFile)
+		return saveServerSettings(cfg, "trust", server, "")
 	}
 
 	var failure *tls.CertificateVerificationError
@@ -687,7 +689,7 @@ func CheckServerTrust(server string, confirm func(string, string, bool) bool) er
 		return errors.New("server certificate was not accepted")
 	}
 	key.SetValue(u.Host + " " + pin)
-	return cfg.SaveTo(configFile)
+	return saveServerSettings(cfg, "trust", server, pin)
 }
 
 func requestApi(request apiRequest) []byte {

@@ -72,7 +72,7 @@ func SaveServerConfig(server string, token string) error {
 	cfg.Section("server").Key("url").SetValue(server)
 	cfg.Section("server").Key("token").SetValue(token)
 
-	return cfg.SaveTo(configFile)
+	return saveServerSettings(cfg, "config", server, token)
 }
 
 func SaveDaemonConfig(useDaemon bool) {
