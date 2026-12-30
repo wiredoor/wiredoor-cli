@@ -2,10 +2,14 @@ package wiredoor
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -197,7 +201,9 @@ func AdminLogin(server string, username string, password string) (string, error)
 		Password: password,
 	})
 
-	resp := requestApi(apiRequest{Server: server, Method: "POST", Path: "/auth/login", Body: body})
+	resp := requestApi(apiRequest{
+		Server: server, Method: "POST", Path: "/auth/login", Body: body, SkipAuth: true,
+	})
 
 	if resp != nil {
 		response := adminLoginResponse{}
@@ -217,6 +223,9 @@ func AdminLogin(server string, username string, password string) (string, error)
 }
 
 func ConfigureNode(server string, token string, node NodeParams) (Node, error) {
+	if server == "" {
+		server = getConfig().Server.Url
+	}
 	body, _ := json.Marshal(node)
 
 	resp := requestApi(apiRequest{Server: server, Token: token, Method: "POST", Path: "/nodes", Body: body})
@@ -590,6 +599,93 @@ func buildTcpTarget(svc TcpService, isGateway bool) string {
 	return svc.Proto + "://localhost:" + port
 }
 
+func serverURL(server string) (*url.URL, error) {
+	u, err := url.Parse(server)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return nil, errors.New("a valid HTTPS Wiredoor server URL is required")
+	}
+	if u.Port() == "" {
+		u.Host = net.JoinHostPort(u.Hostname(), "443")
+	}
+	return u, nil
+}
+
+func savedFingerprint(pin, host string) string {
+	address, hash, _ := strings.Cut(pin, " ")
+	if !strings.EqualFold(address, host) {
+		return ""
+	}
+	return hash
+}
+
+func fingerprint(cert *x509.Certificate) (string, error) {
+	now := time.Now()
+	if now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
+		return "", errors.New("server certificate is outside its validity period")
+	}
+	return fmt.Sprintf("%X", sha256.Sum256(cert.Raw)), nil
+}
+
+func TrustOnFirstUse(host, pin string, changed bool) bool {
+	if changed {
+		utils.Terminal().Errorf("Certificate changed for %s. Run wiredoor connect interactively to review it.", host)
+		return false
+	}
+	utils.Terminal().Printf("Trusting the first certificate for %s (SHA-256: %s)", host, pin)
+	return true
+}
+
+// CheckServerTrust runs before login or the Windows service sends credentials.
+func CheckServerTrust(server string, confirm func(string, string, bool) bool) error {
+	cfg, err := getIniFile()
+	if err != nil {
+		return err
+	}
+	if server == "" {
+		server = cfg.Section("server").Key("url").String()
+	}
+	u, err := serverURL(server)
+	if err != nil {
+		return err
+	}
+	key := cfg.Section("server").Key("tls_pin")
+	saved := savedFingerprint(key.String(), u.Host)
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 20 * time.Second}, "tcp", u.Host, nil)
+	if err == nil {
+		conn.Close()
+		if saved == "" {
+			return nil
+		}
+		cfg.Section("server").DeleteKey("tls_pin")
+		return cfg.SaveTo(configFile)
+	}
+
+	var failure *tls.CertificateVerificationError
+	if !errors.As(err, &failure) || len(failure.UnverifiedCertificates) == 0 {
+		return err
+	}
+	cert := failure.UnverifiedCertificates[0]
+	if cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) != nil {
+		return err
+	}
+	pin, err := fingerprint(cert)
+	if err != nil || pin == saved {
+		return err
+	}
+	if confirm == nil {
+		if saved != "" {
+			return fmt.Errorf("certificate changed for %s. Run wiredoor connect interactively to review it", u.Host)
+		}
+		return fmt.Errorf("first connection to %s requires confirmation. "+
+			"If you trust this server, use --insecure or set WIREDOOR_INSECURE=true in Docker", u.Host)
+	}
+	if !confirm(u.Host, pin, saved != "") {
+		return errors.New("server certificate was not accepted")
+	}
+	key.SetValue(u.Host + " " + pin)
+	return cfg.SaveTo(configFile)
+}
+
 func requestApi(request apiRequest) []byte {
 	config := getConfig()
 
@@ -599,7 +695,11 @@ func requestApi(request apiRequest) []byte {
 		server = request.Server
 	}
 
-	base, _ := url.Parse(server)
+	base, err := serverURL(server)
+	if err != nil {
+		utils.Terminal().Errorf("%v", err)
+		return nil
+	}
 	base.Path = path.Join(base.Path, path.Join(config.Server.Path, "/api", request.Path))
 
 	timeout := 20
@@ -608,20 +708,37 @@ func requestApi(request apiRequest) []byte {
 		timeout = request.Timeout
 	}
 
-	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	tr := &http.Transport{}
+	if saved := savedFingerprint(config.Server.TLSPin, base.Host); saved != "" {
+		tr.TLSClientConfig = &tls.Config{
+			// Only the exact self-signed certificate accepted by the user is trusted.
+			InsecureSkipVerify: true,
+			VerifyConnection: func(state tls.ConnectionState) error {
+				pin, err := fingerprint(state.PeerCertificates[0])
+				if err != nil {
+					return err
+				}
+				if pin != saved {
+					return errors.New("server certificate changed. Run wiredoor connect to review it")
+				}
+				return nil
+			},
+		}
 	}
 	client := &http.Client{
 		Transport: tr,
 		Timeout:   time.Second * time.Duration(timeout),
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("Wiredoor API redirects are not allowed")
+		},
 	}
-
-	// fmt.Println("Requesting", base.String())
+	defer client.CloseIdleConnections()
 
 	req, err := http.NewRequest(request.Method, base.String(), bytes.NewBuffer(request.Body))
 
 	if err != nil {
 		utils.Terminal().Errorf("Unable to perform request: %v", err)
+		return nil
 	}
 
 	var token string

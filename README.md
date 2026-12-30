@@ -56,6 +56,27 @@ curl -s https://www.wiredoor.net/install-wiredoor-cli.sh | sh
 
 Or download a package from [GitHub Releases](https://github.com/wiredoor/wiredoor-cli/releases).
 
+## Server certificate verification
+
+Wiredoor requires a direct HTTPS URL and verifies the certificate and hostname
+using the system trust store by default. API redirects are rejected.
+
+If your server uses a self-signed certificate, run `wiredoor login` or
+`wiredoor connect` as usual in a terminal. Before sending credentials, Wiredoor
+asks whether you trust the certificate (Trust On First Use, or TOFU). Verify
+the displayed SHA-256 fingerprint with your server administrator before accepting.
+Wiredoor remembers one certificate, bound to its host and port. Accepting a
+self-signed certificate for another server replaces the previous one.
+
+If the saved certificate changes, automatic connections stop. Run
+`wiredoor connect` in a terminal and verify the change before accepting.
+
+For unattended setup, use `wiredoor connect --insecure` or set
+`WIREDOOR_INSECURE=true` in Docker. This accepts the first self-signed
+certificate without prompting. Use it only on a trusted network because an
+impostor could receive your token on first contact. Persist `/etc/wiredoor`
+across container replacements to keep the saved fingerprint.
+
 ## Command reference
 
 ### Login and Create Node

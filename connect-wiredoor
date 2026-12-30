@@ -2,7 +2,11 @@
 
 dnsmasq --server=127.0.0.11 --listen-address=0.0.0.0 --bind-interfaces
 
-sudo wiredoor connect --url "${WIREDOOR_URL}" --token "${TOKEN}"
+set -- wiredoor connect --url "${WIREDOOR_URL}" --token "${TOKEN}"
+if [ "${WIREDOOR_INSECURE:-false}" = "true" ]; then
+  set -- "$@" --insecure
+fi
+sudo "$@" </dev/null || exit $?
 
 # WARNING "wg0" may change 
 sudo tcpdump -i wg0

@@ -211,6 +211,10 @@ func (c *Console) clearErrLine() {
 	fmt.Fprintf(c.out, "        \r") // windows override
 }
 
+func IsInteractive() bool {
+	return isTerminal(os.Stdin) && isTerminal(os.Stdout)
+}
+
 func isTerminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
