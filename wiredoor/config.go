@@ -31,6 +31,8 @@ type ServerConfig struct {
 	Url   string
 	Token string
 	Path  string
+
+	TLSPin string
 }
 
 type ClientConfig struct {
@@ -70,7 +72,7 @@ func SaveServerConfig(server string, token string) error {
 	cfg.Section("server").Key("url").SetValue(server)
 	cfg.Section("server").Key("token").SetValue(token)
 
-	return cfg.SaveTo(configFile)
+	return saveServerSettings(cfg, "config", server, token)
 }
 
 func SaveDaemonConfig(useDaemon bool) {
@@ -105,9 +107,10 @@ func getConfig() Config {
 
 	return Config{
 		Server: ServerConfig{
-			Url:   cfg.Section("server").Key("url").String(),
-			Token: cfg.Section("server").Key("token").String(),
-			Path:  cfg.Section("server").Key("path").String(),
+			Url:    cfg.Section("server").Key("url").String(),
+			Token:  cfg.Section("server").Key("token").String(),
+			Path:   cfg.Section("server").Key("path").String(),
+			TLSPin: cfg.Section("server").Key("tls_pin").String(),
 		},
 		Client: ClientConfig{
 			KeepAlive: cfg.Section("client").Key("keepalive").String(),

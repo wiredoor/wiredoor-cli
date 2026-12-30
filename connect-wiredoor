@@ -4,7 +4,11 @@ set -eu
 
 dnsmasq --server=127.0.0.11 --listen-address=0.0.0.0 --bind-interfaces
 
-sudo wiredoor connect --url "${WIREDOOR_URL}" --token "${TOKEN}"
+set -- wiredoor connect --url "${WIREDOOR_URL}" --token "${TOKEN}"
+if [ "${WIREDOOR_INSECURE:-false}" = "true" ]; then
+  set -- "$@" --insecure
+fi
+sudo "$@" </dev/null || exit $?
 
 set -- $(sudo wg show interfaces)
 if [ "$#" -eq 0 ]; then
